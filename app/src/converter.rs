@@ -5,7 +5,7 @@
 //! a string literal at the call site.
 
 use crate::{
-    catalog::{UisAppHeader, UisFldLabelled, LbsDropZone},
+    catalog::{UisAppHeader, UisFldLabelled, UisIcoBrushCleaning, LbsDropZone},
     ffmpeg_panel::{FfmpegPopup, Popup, download_note},
     i18n, manager,
     runner::{RUNNER, RunState},
@@ -15,7 +15,7 @@ use crate::player::{Player, PlayerPane, Track};
 use dioxus::prelude::*;
 use dioxus_free_icons::{
     Icon,
-    icons::ld_icons::{LdEraser, LdFilePlus, LdFolder, LdFolderSearch, LdPause, LdFolderPlus, LdListChecks, LdMusic, LdPlay, LdReplace, LdVolume2, LdSparkles, LdSquare, LdX},
+    icons::ld_icons::{LdTag, LdLayoutTemplate, LdFilePlus, LdFolder, LdFolderSearch, LdPause, LdFolderPlus, LdListChecks, LdMusic, LdPlay, LdReplace, LdVolume2, LdSparkles, LdSquare, LdX},
 };
 use engine::{
     JobSpec, JobStatus, Overwrite,
@@ -66,7 +66,7 @@ pub(crate) fn RunTag(kind: TagKind, text: String, title: String) -> Element {
         span { class: "uis-chp", title: "{title}",
             match kind {
                 TagKind::Preset => rsx! { Icon { width: 14, height: 14, icon: LdVolume2 } },
-                TagKind::Cleanup => rsx! { Icon { width: 14, height: 14, icon: LdEraser } },
+                TagKind::Cleanup => rsx! { Icon { width: 14, height: 14, icon: LdTag } },
                 TagKind::Effects => rsx! { Icon { width: 14, height: 14, icon: LdSparkles } },
                 TagKind::Destination => rsx! { Icon { width: 14, height: 14, icon: LdFolder } },
                 TagKind::Overwrite => rsx! { Icon { width: 14, height: 14, icon: LdReplace } },
@@ -276,6 +276,19 @@ pub fn Converter(
             }
         }
     };
+    // A choice changed in the panel reaches the rows at once - the selected ones, or every idle row when none is
+    // selected - and only the field that changed, so what a row got from an earlier Apply is kept. Without this the
+    // run went on with the old choice, and the panel said otherwise.
+    let mut sync = move |copy: fn(&mut RunChoice, &RunChoice)| {
+        let panel = settings.read().choice();
+        let st = statuses.peek();
+        let sel = selected.peek();
+        for i in items.write().iter_mut() {
+            if (sel.is_empty() || sel.contains(&i.id)) && !st.get(&i.id).is_some_and(JobStatus::is_active) {
+                copy(&mut i.run, &panel);
+            }
+        }
+    };
     let stop = move |_| {
         RUNNER.cancel_all();
     };
@@ -312,6 +325,8 @@ pub fn Converter(
         let st = statuses.read();
         !items.read().iter().any(|i| !st.get(&i.id).is_some_and(JobStatus::is_active) && !nothing_to_do(&s, &i.run))
     };
+    let template_options: Vec<(String, String)> = s.templates.iter().map(|x| (x.id.clone(), x.name.clone())).collect();
+    let template_id = s.matching_template().map(|x| x.id.clone()).unwrap_or_default();
     let cfg = s.clone();
     let effects_id = s.effects_id.clone();
     let preset_id = s.preset_id.clone();
@@ -345,6 +360,10 @@ pub fn Converter(
     let s_lbl_overwrite = t("lblWorkOverwrite");
     let s_main_edit_presets = t("tipMainEditPresets");
     let s_main_destination = t("tipMainDestination");
+    let s_lbl_template = t("lblMainTemplate");
+    let s_main_template = t("tipMainTemplate");
+    let s_main_edit_templates = t("tipMainEditTemplates");
+    let s_main_none = t("lblMainNone");
     let s_main_apply = t("btnMainApply");
     let s_main_apply_tip = t("tipMainApply");
     let sel_now = selected.read().clone();
@@ -430,7 +449,7 @@ pub fn Converter(
                     "aria-label": "{s_main_clear}",
                     disabled: !any_idle,
                     onclick: clear_list,
-                    Icon { width: 14, height: 14, icon: crate::icons::LdBrushCleaning }
+                    UisIcoBrushCleaning {}
                 }
             }
         }
@@ -537,9 +556,9 @@ pub fn Converter(
                                     anchor.set(Some(id));
                                 }
                             },
-                            div { class: "uis-lvw-item-icon converter-cover-box",
+                            div { class: "uis-lvw-item-icon uis-lvw-item-cover square",
                                 if let Some(Some(src)) = thumbs.read().get(&id) {
-                                    img { class: "converter-cover", src: "{src}", alt: "" }
+                                    img { src: "{src}", alt: "" }
                                 } else {
                                     Icon { width: 18, height: 18, icon: LdMusic }
                                 }
@@ -609,13 +628,41 @@ pub fn Converter(
         // The run's choices, one column, every row the same width: a select with the button that edits
         // what it picks, welded the way the header's groups are. Tooltips name them (no labels).
         aside { class: "uis-pnl converter-panel work-panel uis-cmp-panel uis-cmp-side",
+            // A saved set of the five choices below. It shows the one the panel matches; changing any of them shows none.
+            UisFldLabelled { compact: true, label: s_lbl_template.clone(), title: s_main_template.clone(),
+                select {
+                    class: "uis-ddn-std",
+                    title: "{s_main_template}",
+                    "aria-label": "{s_main_template}",
+                    value: "{template_id}",
+                    onchange: move |e| {
+                        if settings.write().apply_template(&e.value()) {
+                            sync(|r, p| *r = p.clone());
+                        }
+                    },
+                    option { value: "", disabled: true, selected: template_id.is_empty(), "{s_main_none}" }
+                    for (id, name) in template_options {
+                        option { key: "{id}", value: "{id}", selected: id == template_id, "{name}" }
+                    }
+                }
+                button {
+                    class: "uis-btn ico",
+                    title: "{s_main_edit_templates}",
+                    "aria-label": "{s_main_edit_templates}",
+                    onclick: move |_| on_manage.call(manager::TEMPLATES.to_owned()),
+                    Icon { width: 14, height: 14, icon: LdLayoutTemplate }
+                }
+            }
             UisFldLabelled { compact: true, label: s_main_preset.clone(), title: s_main_preset.clone(),
                 select {
                     class: "uis-ddn-std",
                     title: "{s_main_preset}",
                     "aria-label": "{s_main_preset}",
                     value: "{preset_id}",
-                    onchange: move |e| settings.write().preset_id = e.value(),
+                    onchange: move |e| {
+                        settings.write().preset_id = e.value();
+                        sync(|r, p| r.preset_id = p.preset_id.clone());
+                    },
                     for (id, name) in preset_options {
                         option { key: "{id}", value: "{id}", selected: id == preset_id, "{name}" }
                     }
@@ -634,7 +681,10 @@ pub fn Converter(
                     title: "{s_main_cleanup}",
                     "aria-label": "{s_main_cleanup}",
                     value: "{cleanup_id}",
-                    onchange: move |e| settings.write().cleanup_id = e.value(),
+                    onchange: move |e| {
+                        settings.write().cleanup_id = e.value();
+                        sync(|r, p| r.cleanup_id = p.cleanup_id.clone());
+                    },
                     for (id, name) in cleanup_options {
                         option { key: "{id}", value: "{id}", selected: id == cleanup_id, "{name}" }
                     }
@@ -644,7 +694,7 @@ pub fn Converter(
                     title: "{s_main_edit_cleanups}",
                     "aria-label": "{s_main_edit_cleanups}",
                     onclick: move |_| on_manage.call(manager::CLEANUPS.to_owned()),
-                    Icon { width: 14, height: 14, icon: LdEraser }
+                    Icon { width: 14, height: 14, icon: LdTag }
                 }
             }
             UisFldLabelled { compact: true, label: s_lbl_effects.clone(), title: s_main_effects.clone(),
@@ -653,7 +703,13 @@ pub fn Converter(
                     title: "{s_main_effects}",
                     "aria-label": "{s_main_effects}",
                     value: "{effects_id}",
-                    onchange: move |e| settings.write().effects_id = e.value(),
+                    onchange: move |e| {
+                        settings.write().effects_id = e.value();
+                        sync(|r, p| {
+                            r.effects_id = p.effects_id.clone();
+                            r.effects_inline = p.effects_inline.clone();
+                        });
+                    },
                     for (id, name) in effects_options {
                         option { key: "{id}", value: "{id}", selected: id == effects_id, "{name}" }
                     }
@@ -685,11 +741,13 @@ pub fn Converter(
                                 if let Some(dir) = rfd::AsyncFileDialog::new().set_parent(&window.window).pick_folder().await {
                                     let id = settings.write().destination_for_folder(dir.path());
                                     settings.write().destination_id = id;
+                                    sync(|r, p| r.destination_id = p.destination_id.clone());
                                 }
                                 pick_nonce += 1;
                             });
                         } else {
                             settings.write().destination_id = chosen;
+                            sync(|r, p| r.destination_id = p.destination_id.clone());
                         }
                     },
                     option { value: "{SOURCE_ID}", selected: destination_id == SOURCE_ID, "{source_label}" }
@@ -718,51 +776,53 @@ pub fn Converter(
                             "rename" => Overwrite::Rename,
                             _ => Overwrite::Skip,
                         };
+                        sync(|r, p| r.overwrite = p.overwrite);
                     },
                     option { value: "skip", selected: overwrite == Overwrite::Skip, "{s_main_overwrite_skip}" }
                     option { value: "overwrite", selected: overwrite == Overwrite::Overwrite, "{s_main_overwrite_overwrite}" }
                     option { value: "rename", selected: overwrite == Overwrite::Rename, "{s_main_overwrite_rename}" }
                 }
             }
-            // ⚠ the panel is a brush. It never shows a row's choices and selecting rows never changes
-            // it; Apply writes ALL of it onto the selected rows, and is off when none can take it.
-            button {
-                class: "uis-btn converter-panel-apply",
-                title: "{s_main_apply_tip}",
-                "aria-label": "{s_main_apply_tip}",
-                disabled: !can_apply,
-                onclick: apply,
-                Icon { width: 14, height: 14, icon: LdListChecks }
-                " {s_main_apply}"
-            }
+            // The last row: how many at once, Apply, Encode - three separate controls.
             div { class: "converter-panel-run uis-cmp-run",
-                div { class: "uis-barh-grp",
-                    select {
-                        class: "uis-ddn-std digit",
-                        title: "{s_main_parallel}",
-                        "aria-label": "{s_main_parallel}",
-                        value: "{parallel}",
-                        onchange: move |e| {
-                            if let Ok(n) = e.value().parse::<u32>() {
-                                settings.write().parallel = n.clamp(1, crate::settings::max_parallel());
-                            }
-                        },
-                        for n in 1..=crate::settings::max_parallel() {
-                            option { key: "{n}", value: "{n}", selected: n == parallel, "{n}" }
+                select {
+                    class: "uis-ddn-std digit",
+                    title: "{s_main_parallel}",
+                    "aria-label": "{s_main_parallel}",
+                    value: "{parallel}",
+                    onchange: move |e| {
+                        if let Ok(n) = e.value().parse::<u32>() {
+                            settings.write().parallel = n.clamp(1, crate::settings::max_parallel());
                         }
+                    },
+                    for n in 1..=crate::settings::max_parallel() {
+                        option { key: "{n}", value: "{n}", selected: n == parallel, "{n}" }
                     }
-                    if busy {
-                        button {
-                            class: "uis-btn ico",
-                            title: "{s_main_stop}",
-                            "aria-label": "{s_main_stop}",
-                            onclick: stop,
-                            Icon { width: 14, height: 14, icon: LdSquare }
-                        }
+                }
+                // ⚠ the panel is a brush. It never shows a row's choices and selecting rows never changes
+                // it; Apply writes ALL of it onto the selected rows, and is off when none can take it.
+                button {
+                    class: "uis-btn",
+                    title: "{s_main_apply_tip}",
+                    "aria-label": "{s_main_apply_tip}",
+                    disabled: !can_apply,
+                    onclick: apply,
+                    Icon { width: 14, height: 14, icon: LdListChecks }
+                    " {s_main_apply}"
+                }
+                // Stop takes Encode's place during a run, when Encode could not be pressed anyway.
+                if busy {
+                    button {
+                        class: "uis-btn ico",
+                        title: "{s_main_stop}",
+                        "aria-label": "{s_main_stop}",
+                        onclick: stop,
+                        Icon { width: 14, height: 14, icon: LdSquare }
                     }
+                } else {
                     button {
                         class: "uis-btn primary",
-                        disabled: ffmpeg_missing || !have_items || busy || nothing_to_do,
+                        disabled: ffmpeg_missing || !have_items || nothing_to_do,
                         onclick: convert,
                         "{s_main_encode}"
                     }
@@ -771,7 +831,7 @@ pub fn Converter(
         }
         }
         }
-        div { class: "uis-barh-footer",
+        div { class: "uis-bar-status",
             span { class: "converter-status", "{status_text}" }
         }
     }

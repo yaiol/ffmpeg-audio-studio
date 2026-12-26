@@ -1,10 +1,11 @@
 ; The installer script `dx bundle` renders (Dioxus.toml → [bundle.windows.nsis] template).
 ;
-; It is dx's built-in script with four changes, and nothing else:
+; It is dx's built-in script with these changes, and nothing else:
 ;   - the name shown in Settings > Apps is "yaiol <name>" (like the electron installers), where dx
 ;     would show its PascalCased executable name ("AudioConverter");
 ;   - the uninstall entry carries an icon (DisplayIcon) - dx writes none, so Settings showed a blank;
 ;   - the Start Menu / Desktop shortcuts are named with the real display name, spaces included;
+;   - it asks who the app is installed for (below), and warns when the app is open;
 ;   - the last page offers (UNTICKED) to put the install folder on the user's PATH, so the command line
 ;     `yac` that sits beside the window runs from any terminal. Silent installs never add it.
 ;
@@ -268,6 +269,20 @@ FunctionEnd
 ; Installer section
 Section "Install"
     SetOutPath $INSTDIR
+
+    ; ⚠ A running app locks its program file, and a silent install skips a locked file without a word
+    ; and still ends as a success: warn before anything is written. The box has no /SD default, so it
+    ; shows in a silent install too. Cancel ends the install with an error.
+    ${If} ${FileExists} "$INSTDIR\{{main_binary_name}}"
+        check_open:
+        ClearErrors
+        FileOpen $0 "$INSTDIR\{{main_binary_name}}" a
+        ${If} ${Errors}
+            MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION|MB_SETFOREGROUND|MB_TOPMOST "${PRODUCT_DISPLAY} is open.$\r$\n$\r$\nClose it, then click Retry." IDRETRY check_open
+            Abort "${PRODUCT_DISPLAY} is open: nothing was installed."
+        ${EndIf}
+        FileClose $0
+    ${EndIf}
 
     ; Install main binary
     File "{{main_binary_path}}"

@@ -25,7 +25,7 @@ use crate::player::{Player, PlayerPane, Track};
 use dioxus::prelude::*;
 use dioxus_free_icons::{
     Icon,
-    icons::ld_icons::{LdEraser, LdFilePlus, LdFolder, LdFolderSearch, LdPause, LdMusic, LdPlay, LdVolume2, LdSquare, LdX},
+    icons::ld_icons::{LdTag, LdFilePlus, LdFolder, LdFolderSearch, LdPause, LdMusic, LdPlay, LdVolume2, LdSquare, LdX},
 };
 use engine::{
     JobSpec, JobStatus, Overwrite,
@@ -716,9 +716,9 @@ pub fn Work(
                                     anchor.set(Some(id));
                                 }
                             },
-                            div { class: "uis-lvw-item-icon converter-cover-box",
+                            div { class: "uis-lvw-item-icon uis-lvw-item-cover square",
                                 if let Some(Some(src)) = thumbs.read().get(&id) {
-                                    img { class: "converter-cover", src: "{src}", alt: "" }
+                                    img { src: "{src}", alt: "" }
                                 } else {
                                     Icon { width: 18, height: 18, icon: LdMusic }
                                 }
@@ -835,7 +835,7 @@ pub fn Work(
                     title: "{s_main_edit_cleanups}",
                     "aria-label": "{s_main_edit_cleanups}",
                     onclick: move |_| on_manage.call(manager::CLEANUPS.to_owned()),
-                    Icon { width: 14, height: 14, icon: LdEraser }
+                    Icon { width: 14, height: 14, icon: LdTag }
                 }
             }
             div { class: "work-fx",
@@ -907,33 +907,33 @@ pub fn Work(
             // The panel and the selected files are one setting (`sync_panel`): a change is written to the selected files at once,
             // so there is no Apply and what the panel shows is what Convert runs.
             div { class: "converter-panel-run uis-cmp-run",
-                div { class: "uis-barh-grp",
-                    select {
-                        class: "uis-ddn-std",
-                        title: "{s_main_parallel}",
-                        "aria-label": "{s_main_parallel}",
-                        value: "{parallel}",
-                        onchange: move |e| {
-                            if let Ok(n) = e.value().parse::<u32>() {
-                                settings.write().work.parallel = n.clamp(1, crate::settings::max_parallel());
-                            }
-                        },
-                        for n in 1..=crate::settings::max_parallel() {
-                            option { key: "{n}", value: "{n}", selected: n == parallel, "{n}" }
+                select {
+                    class: "uis-ddn-std digit",
+                    title: "{s_main_parallel}",
+                    "aria-label": "{s_main_parallel}",
+                    value: "{parallel}",
+                    onchange: move |e| {
+                        if let Ok(n) = e.value().parse::<u32>() {
+                            settings.write().work.parallel = n.clamp(1, crate::settings::max_parallel());
                         }
+                    },
+                    for n in 1..=crate::settings::max_parallel() {
+                        option { key: "{n}", value: "{n}", selected: n == parallel, "{n}" }
                     }
-                    if busy {
-                        button {
-                            class: "uis-btn ico",
-                            title: "{s_main_stop}",
-                            "aria-label": "{s_main_stop}",
-                            onclick: stop,
-                            Icon { width: 14, height: 14, icon: LdSquare }
-                        }
+                }
+                // Stop takes Encode's place during a run, when Encode could not be pressed anyway.
+                if busy {
+                    button {
+                        class: "uis-btn ico",
+                        title: "{s_main_stop}",
+                        "aria-label": "{s_main_stop}",
+                        onclick: stop,
+                        Icon { width: 14, height: 14, icon: LdSquare }
                     }
+                } else {
                     button {
                         class: "uis-btn primary",
-                        disabled: ffmpeg_missing || !have_items || busy || all_idle_and_plain,
+                        disabled: ffmpeg_missing || !have_items || all_idle_and_plain,
                         onclick: convert,
                         "{s_main_encode}"
                     }
@@ -942,7 +942,7 @@ pub fn Work(
         }
         }
         }
-        div { class: "uis-barh-footer",
+        div { class: "uis-bar-status",
             span { class: "converter-status", "{status_text}" }
         }
     }

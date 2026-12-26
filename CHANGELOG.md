@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.0.5 — 2026-12-26
+
+- Batch has templates: save the panel's choices under a name and pick them all at once, managed in the new Templates tab of Settings
+- A choice changed in the Batch panel now applies at once to the selected files, or to every file not queued or running when none is selected
+- A destination's name pattern can use the name of the folder the source file is in
+- Settings can be exported to a file and imported back, effect favourites included
+- The app reopens on Work or Batch, whichever was on screen last
+- Stop takes the place of Encode while a run is going
+- The player's close button is at the right of its title
+- Settings, General has one order: language, theme, log, news, then export and import
+- Settings descriptions use the full width of the window
+- The Tags icon is a tag instead of an eraser
+- The status line at the bottom is slimmer and keeps its height when empty
+- The Windows installer says when the app is open instead of finishing without replacing it
+
 ## 2.0.4 — 2026-11-22
 
 - The Windows installer asks whether to install for all users or only for you; only for you needs no administrator rights

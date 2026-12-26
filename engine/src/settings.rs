@@ -59,6 +59,19 @@ impl Default for Panel {
     }
 }
 
+/// A named set of the batch panel's choices, made on Settings > Templates and picked in the panel. The entries are
+/// named by id, like a row's `RunChoice`, so editing a preset changes what every template using it does.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Template {
+    pub id: String,
+    pub name: String,
+    pub preset_id: String,
+    pub cleanup_id: String,
+    pub effects_id: String,
+    pub destination_id: String,
+    pub overwrite: Overwrite,
+}
+
 /// The "(None)" choice of the tags and effects selectors: no stored entry, it keeps every tag / applies
 /// no effect. Like "(Original)" for the preset, it is offered by the window and never listed in Settings.
 pub const NONE_ID: &str = "none";
@@ -78,6 +91,8 @@ pub struct Settings {
     /// The effects chains, chosen apart from the preset like the tag cleaning. Never zero: a fresh
     /// install holds one ordinary entry that changes nothing.
     pub effects: Vec<EffectsEntry>,
+    /// The saved sets of panel choices. A fresh install has none: a template is something the user makes.
+    pub templates: Vec<Template>,
     pub preset_id: String,
     pub destination_id: String,
     pub cleanup_id: String,
@@ -89,6 +104,8 @@ pub struct Settings {
     pub notify: bool,
     /// The work view's own panel choices.
     pub work: Panel,
+    /// The batch view was the one on screen: the app opens on it again.
+    pub batch: bool,
 }
 
 /// The most conversions that can be asked for, and the default: the PHYSICAL cores. Encoding is
@@ -111,6 +128,7 @@ impl Default for Settings {
             destinations: Vec::new(),
             cleanups: vec![TagCleanup::standard(&i18n::t("en", "lblMainCleanupKeep"))],
             effects: vec![EffectsEntry::standard(&i18n::t("en", "lblMainEffectsNone"))],
+            templates: Vec::new(),
             preset_id,
             destination_id: SOURCE_ID.to_owned(),
             cleanup_id: STANDARD_ID.to_owned(),
@@ -118,6 +136,7 @@ impl Default for Settings {
             parallel: max_parallel(),
             overwrite: Overwrite::Skip,
             notify: true,
+            batch: false,
             work: Panel::seeded(true),
         }
     }
@@ -199,6 +218,7 @@ impl Settings {
         if self.effects_id != NONE_ID && !self.effects.iter().any(|e| e.id == self.effects_id) {
             self.effects_id = self.effects[0].id.clone();
         }
+        self.templates = self.templates.iter().map(|t| self.template_resolved(t)).collect();
         self.parallel = self.parallel.clamp(1, max_parallel());
         // The work view's panel: copied from the batch view's the first time (an older file has none), then its own.
         if !self.work.initialised {
@@ -270,6 +290,63 @@ impl Settings {
 
     pub fn selected_destination(&self) -> Destination {
         self.destination_by(&self.destination_id)
+    }
+
+    /// `t` with every choice pointing at something that exists: an entry deleted since the template was made reads as the
+    /// first preset, "(None)" for tags or effects, the source folder for the destination.
+    pub fn template_resolved(&self, t: &Template) -> Template {
+        let mut t = t.clone();
+        if t.preset_id != ORIGINAL_ID && !self.presets.iter().any(|p| p.id == t.preset_id) {
+            t.preset_id = self.presets[0].id.clone();
+        }
+        if t.cleanup_id != NONE_ID && !self.cleanups.iter().any(|c| c.id == t.cleanup_id) {
+            t.cleanup_id = NONE_ID.to_owned();
+        }
+        if t.effects_id != NONE_ID && !self.effects.iter().any(|e| e.id == t.effects_id) {
+            t.effects_id = NONE_ID.to_owned();
+        }
+        if t.destination_id != SOURCE_ID && !self.destinations.iter().any(|d| d.id == t.destination_id) {
+            t.destination_id = SOURCE_ID.to_owned();
+        }
+        t
+    }
+
+    /// A new template holding the batch panel's choices as they are now.
+    pub fn template_from_panel(&self, name: &str) -> Template {
+        Template {
+            id: crate::preset::new_id(),
+            name: name.to_owned(),
+            preset_id: self.preset_id.clone(),
+            cleanup_id: self.cleanup_id.clone(),
+            effects_id: self.effects_id.clone(),
+            destination_id: self.destination_id.clone(),
+            overwrite: self.overwrite,
+        }
+    }
+
+    /// Set the batch panel to the template `id`; false when there is none of that id.
+    pub fn apply_template(&mut self, id: &str) -> bool {
+        let Some(t) = self.templates.iter().find(|t| t.id == id).map(|t| self.template_resolved(t)) else {
+            return false;
+        };
+        self.preset_id = t.preset_id;
+        self.cleanup_id = t.cleanup_id;
+        self.effects_id = t.effects_id;
+        self.destination_id = t.destination_id;
+        self.overwrite = t.overwrite;
+        true
+    }
+
+    /// The template the batch panel shows right now: the first whose five choices are the panel's. None once one of them is changed.
+    pub fn matching_template(&self) -> Option<&Template> {
+        self.templates.iter().find(|t| {
+            let t = self.template_resolved(t);
+            t.preset_id == self.preset_id
+                && t.cleanup_id == self.cleanup_id
+                && t.effects_id == self.effects_id
+                && t.destination_id == self.destination_id
+                && t.overwrite == self.overwrite
+        })
     }
 
     /// The batch view's panel choices.
@@ -373,6 +450,14 @@ pub fn load_from(path: &Path) -> Settings {
     settings.repaired()
 }
 
+/// The settings a settings file holds, brought up to date; `None` when it is not one (an import then changes nothing).
+pub fn from_text(text: &str) -> Option<Settings> {
+    serde_json::from_str::<serde_json::Value>(text).ok().filter(serde_json::Value::is_object)?;
+    let mut settings = serde_json::from_str::<Settings>(text).ok()?;
+    settings.take_over_channels(text);
+    Some(settings.repaired())
+}
+
 pub fn save_to(path: &Path, settings: &Settings) {
     if let Some(dir) = path.parent() {
         let _ = fs::create_dir_all(dir);
@@ -418,6 +503,34 @@ mod tests {
         let n = again.effects.len();
         again.take_over_channels(&saved);
         assert_eq!(again.effects.len(), n);
+    }
+
+    #[test]
+    fn a_template_sets_the_panel_and_shows_until_a_choice_changes() {
+        let mut s = Settings::default();
+        s.overwrite = Overwrite::Rename;
+        s.preset_id = ORIGINAL_ID.to_owned();
+        let t = s.template_from_panel("Mine");
+        s.templates.push(t.clone());
+        s.overwrite = Overwrite::Skip;
+        s.preset_id = s.presets[0].id.clone();
+        assert!(s.matching_template().is_none());
+        assert!(s.apply_template(&t.id));
+        assert_eq!((s.preset_id.as_str(), s.overwrite), (ORIGINAL_ID, Overwrite::Rename));
+        assert_eq!(s.matching_template().map(|t| t.id.clone()), Some(t.id));
+        assert!(!s.apply_template("gone"));
+    }
+
+    #[test]
+    fn a_template_naming_deleted_entries_is_repaired() {
+        let mut s = Settings::default();
+        let mut t = s.template_from_panel("Mine");
+        (t.preset_id, t.cleanup_id, t.effects_id, t.destination_id) = ("gone".into(), "gone".into(), "gone".into(), "gone".into());
+        s.templates.push(t);
+        let s = s.repaired();
+        let t = &s.templates[0];
+        assert_eq!(t.preset_id, s.presets[0].id);
+        assert_eq!((t.cleanup_id.as_str(), t.effects_id.as_str(), t.destination_id.as_str()), (NONE_ID, NONE_ID, SOURCE_ID));
     }
 
     #[test]

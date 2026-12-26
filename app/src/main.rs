@@ -4,6 +4,7 @@
 //   the key MUST be a string literal at the call site. Add the key to locales/en.json, then
 //   translate, sort and audit every language with the i18n scripts. Never paste translations by hand.
 
+mod backup;
 mod catalog;
 mod converter;
 mod effects_editor;
@@ -37,18 +38,19 @@ use work::Work;
 use dioxus::prelude::*;
 use dioxus_free_icons::{
     Icon,
-    icons::ld_icons::{LdFileText, LdSparkles, LdTerminal, LdBell, LdCircleHelp, LdEraser, LdFolder, LdLayers, LdSettings, LdVolume2, LdWrench},
+    icons::ld_icons::{LdFileText, LdSparkles, LdTerminal, LdBell, LdCircleHelp, LdTag, LdFolder, LdLayers, LdLayoutTemplate, LdSettings, LdVolume2, LdWrench},
 };
 use ffmpeg_panel::FfmpegSetting;
 use effects_editor::EffectsEditor;
 use effects_favourites::EffectsFavourites;
-use manager::{CleanupEditor, DestinationEditor, NotifyEditor, PresetEditor};
+use manager::{CleanupEditor, DestinationEditor, NotifyEditor, PresetEditor, TemplateEditor};
 
-const CSS: [&str; 9] = [
+const CSS: [&str; 10] = [
     include_str!("../assets/uis-colors.css"),
     include_str!("../assets/uis-app.css"),
     include_str!("../assets/uis-bar-window.css"),
     include_str!("../assets/uis-listview.css"),
+    include_str!("../assets/uis-lvw-editor.css"),
     include_str!("../assets/uis-fld-labelled.css"),
     include_str!("../assets/uis-code-box.css"),
     include_str!("../assets/uis-sld.css"),
@@ -182,7 +184,7 @@ pub(crate) async fn fit_window_height() {
             r#"
             const q = (s) => document.querySelector('.view-slot:not(.view-hidden) ' + s);
             const panel = q('.converter-panel'), head = q('.uis-barh-header');
-            const rule = q('.uis-barh-gradient'), foot = q('.uis-barh-footer');
+            const rule = q('.uis-barh-gradient'), foot = q('.uis-bar-status');
             const bar = document.querySelector('.uis-barh-window');
             if (!panel || !head || !foot || !panel.lastElementChild) { dioxus.send(0); }
             else {
@@ -264,7 +266,8 @@ fn App() -> Element {
     // "Show news from yaiol": ONE switch per MACHINE, shared by every yaiol app (a small file in the yaiol
     // app-data folder), so it is read from there rather than from this app's own settings.
     let mut news_on = use_signal(|| news::read_state().enabled);
-    let mut mode = use_signal(|| Mode::Work);
+    // The view left on screen last time; a file given at launch opens in the work view, so that one wins.
+    let mut mode = use_signal(|| if settings.peek().batch && !std::env::args_os().skip(1).any(|a| std::path::Path::new(&a).is_file()) { Mode::Batch } else { Mode::Work });
 
     // <html> carries the language, its text direction and the theme: the catalog CSS keys off
     // `data-theme`, and a right-to-left language needs `dir` for the webview's own text engine.
@@ -292,13 +295,13 @@ fn App() -> Element {
     let tip_help = t("tipHdrHelp");
     let tip_settings = t("tipHdrSettings");
     let (tip_minimize, tip_maximize, tip_restore, tip_close) = (t("tipWinMinimize"), t("tipWinMaximize"), t("tipWinRestore"), t("tipWinClose"));
-    let lbl_news = t("lblStgGeneralNews");
     let lbl_log = t("lblStgLog");
     let btn_log = t("btnOpenLog");
     let tab_presets = t("tabStgAudio");
     let tab_destinations = t("tabStgDestinations");
     let tab_cleanups = t("tabStgCleanups");
     let tab_effects = t("tabStgEffects");
+    let tab_templates = t("tabStgTemplates");
     let tab_ffmpeg = t("tabStgFfmpeg");
     let tab_notifications = t("tabStgNotifications");
 
@@ -319,7 +322,10 @@ fn App() -> Element {
                 title: "{tip_work}",
                 "aria-label": "{tip_work}",
                 "aria-pressed": "{mode() == Mode::Work}",
-                onclick: move |_| mode.set(Mode::Work),
+                onclick: move |_| {
+                    mode.set(Mode::Work);
+                    settings.write().batch = false;
+                },
                 Icon { width: 14, height: 14, icon: LdWrench }
             }
             button {
@@ -327,7 +333,10 @@ fn App() -> Element {
                 title: "{tip_batch}",
                 "aria-label": "{tip_batch}",
                 "aria-pressed": "{mode() == Mode::Batch}",
-                onclick: move |_| mode.set(Mode::Batch),
+                onclick: move |_| {
+                    mode.set(Mode::Batch);
+                    settings.write().batch = true;
+                },
                 Icon { width: 14, height: 14, icon: LdLayers }
             }
         }
@@ -349,21 +358,7 @@ fn App() -> Element {
                         on_set_theme: move |th| settings.write().theme = th,
                         on_close: move |_| settings_open.set(false),
                         general_extra: Some(rsx! {
-                            div { class: "uis-fld-labelled divider",
-                                label { class: "uis-chk-lbl",
-                                    input {
-                                        r#type: "checkbox",
-                                        class: "uis-chk-box",
-                                        checked: news_on(),
-                                        onchange: move |e| {
-                                            news::set_enabled(e.checked());
-                                            news_on.set(e.checked());
-                                        },
-                                    }
-                                    "{lbl_news}"
-                                }
-                            }
-                            div { class: "uis-fld-labelled divider",
+                            div { class: "uis-fld-labelled spaced",
                                 label { class: "uis-fld-labelled-label", "{lbl_log}" }
                                 div {
                                     button {
@@ -374,6 +369,14 @@ fn App() -> Element {
                                     }
                                 }
                             }
+                        }),
+                        news: Some(news_on()),
+                        on_set_news: move |on| {
+                            news::set_enabled(on);
+                            news_on.set(on);
+                        },
+                        backup: Some(rsx! {
+                            backup::BackupSetting { settings }
                         }),
                         app_tabs: vec![
                             UisAppTab {
@@ -389,7 +392,7 @@ fn App() -> Element {
                             UisAppTab {
                                 key: manager::CLEANUPS.to_owned(),
                                 label: tab_cleanups.clone(),
-                                icon: rsx! { Icon { width: 14, height: 14, icon: LdEraser } },
+                                icon: rsx! { Icon { width: 14, height: 14, icon: LdTag } },
                             },
                             UisAppTab {
                                 key: manager::EFFECTS.to_owned(),
@@ -400,6 +403,11 @@ fn App() -> Element {
                                 key: manager::DESTINATIONS.to_owned(),
                                 label: tab_destinations.clone(),
                                 icon: rsx! { Icon { width: 14, height: 14, icon: LdFolder } },
+                            },
+                            UisAppTab {
+                                key: manager::TEMPLATES.to_owned(),
+                                label: tab_templates.clone(),
+                                icon: rsx! { Icon { width: 14, height: 14, icon: LdLayoutTemplate } },
                             },
                             UisAppTab {
                                 key: manager::NOTIFICATIONS.to_owned(),
@@ -418,8 +426,10 @@ fn App() -> Element {
                                 CleanupEditor { settings }
                             } else if settings_tab() == manager::EFFECTS {
                                 EffectsEditor { settings }
+                            } else if settings_tab() == manager::TEMPLATES {
+                                TemplateEditor { settings }
                             } else if settings_tab() == manager::FFMPEG {
-                                div { class: "manager-form manager-wide",
+                                div { class: "uis-lvw-edit-form wide",
                                     FfmpegSetting { lang: lang.clone() }
                                     EffectsFavourites { lang: lang.clone() }
                                 }

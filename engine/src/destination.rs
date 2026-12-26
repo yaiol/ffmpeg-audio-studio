@@ -89,8 +89,11 @@ pub enum Overwrite {
 }
 
 /// The tag tokens a pattern may use, in the order the editor lists them.
-pub const TOKENS: [&str; 9] =
-    ["name", "title", "artist", "albumartist", "album", "track", "disc", "year", "genre"];
+pub const TOKENS: [&str; 10] =
+    ["name", "folder", "title", "artist", "albumartist", "album", "track", "disc", "year", "genre"];
+
+/// The key the source file's own folder name travels under: it is not a tag, so it is put beside them.
+pub const FOLDER_KEY: &str = "\u{1}folder";
 
 /// Make one path component safe on every platform: no separators or reserved characters, no
 /// trailing dot or space, no Windows device names, bounded length.
@@ -116,6 +119,7 @@ fn token_value(token: &str, tags: &HashMap<String, String>, stem: &str) -> Strin
     let get = |k: &str| tags.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
     match token {
         "name" => stem.to_owned(),
+        "folder" => get(FOLDER_KEY).unwrap_or("").to_owned(),
         "title" => get("title").unwrap_or(stem).to_owned(),
         "artist" => get("artist").or_else(|| get("album_artist")).unwrap_or("Unknown Artist").to_owned(),
         "albumartist" => get("album_artist").or_else(|| get("artist")).unwrap_or("Unknown Artist").to_owned(),
@@ -273,7 +277,11 @@ pub fn resolve_output(
     let base = base_folder(folder, input);
     let relative = is_relative_folder(folder);
     let pattern = if dest.is_source() { DEFAULT_PATTERN } else { dest.pattern.as_str() };
-    let rel = render_pattern(pattern, tags, &stem);
+    let mut with_folder = tags.clone();
+    if let Some(name) = input.parent().and_then(Path::file_name) {
+        with_folder.insert(FOLDER_KEY.to_owned(), name.to_string_lossy().into_owned());
+    }
+    let rel = render_pattern(pattern, &with_folder, &stem);
 
     let mut path = base;
     if dest.keep_structure && !dest.is_source() && !relative {
@@ -365,6 +373,14 @@ mod tests {
             render_pattern("{artist}/{album}/{track} - {title}", &t, "src"),
             "Björk/Homogenic/03 - Jóga"
         );
+    }
+
+    #[test]
+    fn folder_is_the_name_of_the_folder_the_source_sits_in() {
+        let d = Destination { folder: "out".into(), pattern: "{folder}/{name}".into(), keep_structure: false, ..Destination::new("t", "out") };
+        let r = resolve_output(&d, Path::new("music/Some Album/01 a.flac"), None, &tags(&[]), "mp3", Overwrite::Rename);
+        let Resolved::Write(p) = r else { panic!("{r:?}") };
+        assert!(p.ends_with("Some Album/01 a.mp3") || p.ends_with("Some Album\\01 a.mp3"), "{p:?}");
     }
 
     #[test]
